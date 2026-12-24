@@ -34,3 +34,4 @@ coverage/
 
 # but keep the documented template
 !.env.example
+results/

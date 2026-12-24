@@ -16,9 +16,18 @@ services:
       timeout: 3s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api:
     build: ./backend/server
     environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-compose-secret-change-me-0123456789abcdef}
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
       DATABASE_URL: postgres://apd:${POSTGRES_PASSWORD:-apd-local-password}@db:5432/apd
@@ -34,6 +43,28 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Runs Wav2Vec 2.0 inference off the request path. Scale with:
+  #   docker compose up --scale worker=3
+  worker:
+    build: ./backend/server
+    command: ["celery", "-A", "server", "worker", "--loglevel=info", "--concurrency=${WORKER_CONCURRENCY:-2}"]
+    environment:
+      RUN_MIGRATIONS: "0"
+      CELERY_BROKER_URL: redis://redis:6379/0
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-compose-secret-change-me-0123456789abcdef}
+      DATABASE_URL: postgres://apd:${POSTGRES_PASSWORD:-apd-local-password}@db:5432/apd
+      MEDIA_ROOT: /app/media
+    volumes:
+      - media:/app/media          # shared with api until audio moves to S3
+      - torch-cache:/home/app/.cache/torch
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   web:
     build:
@@ -48,3 +79,4 @@ services:
 volumes:
   pgdata:
   media:
+  torch-cache:

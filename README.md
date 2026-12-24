@@ -39,6 +39,7 @@ words that need work.
 | Frontend   | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, TanStack Table, Recharts |
 | Backend    | Django 5, Django REST Framework, PyJWT, drf-spectacular (OpenAPI), Gunicorn |
 | ML / audio | PyTorch, torchaudio (Wav2Vec 2.0), soundfile |
+| Async jobs | Celery workers, Redis broker |
 | Database   | PostgreSQL 16 (SQLite fallback for quick local runs) |
 | DevOps     | Docker + Docker Compose, GitHub Actions CI |
 | Testing    | pytest / Django test client (backend), Jest + React Testing Library (frontend) |
@@ -50,13 +51,26 @@ Browser (Next.js)                     Django REST API
 ─────────────────                     ───────────────
 record audio ──► base64 WAV ─────────► POST /api/v1/answers/
                                           └─ validate, decode, store as .wav
-request score ───────────────────────► GET  /api/v1/answers/{id}/
-                                          ├─ torchaudio.load + resample
-                                          ├─ Wav2Vec 2.0 ► logits
-                                          ├─ greedy CTC decode ► transcript
-                                          └─ align + score words vs phrase
-       ◄───────────────────────────────  { learner_transcript, comparison_results, overall_score }
+       ◄─── 202 Accepted { id, status: "pending" } ──┐
+                                                        │  enqueue job
+                                           ┌────────────▼───────────┐
+                                           │ Redis (Celery broker)  │
+                                           └────────────┬───────────┘
+                                                        │
+                                           Celery worker(s), scale out
+                                           ├─ torchaudio.load + resample
+                                           ├─ Wav2Vec 2.0 ► greedy CTC ► transcript
+                                           └─ align + score words vs phrase
+                                                        │ write result
+poll ────────────────────────────────► GET  /api/v1/answers/{id}/  (reads Postgres)
+       ◄───────────────────────────────  { status: "done", learner_transcript,
+                                            comparison_results, overall_score }
 ```
+
+Inference is CPU-bound and takes seconds, so it runs in separate worker
+processes rather than inside web requests: the API stays responsive under load
+and workers scale independently (`docker compose up --scale worker=3`). Tasks are
+idempotent and acknowledged late, so a crashed worker's job is re-delivered.
 
 Interactive API documentation (Swagger UI) is served at `/api/docs/` and the
 OpenAPI schema at `/api/schema/`.
@@ -71,8 +85,8 @@ OpenAPI schema at `/api/schema/`.
 | `GET`  | `user/` | Current user details |
 | `GET`  | `phrases/`, `phrases/{id}/` | Practice phrases (paginated list) |
 | `GET`  | `answers/` | Your submitted answers (paginated) |
-| `POST` | `answers/` | Submit a base64 WAV recording |
-| `GET`  | `answers/{id}/` | Transcribe an answer and score pronunciation |
+| `POST` | `answers/` | Submit a base64 WAV recording (`202`, scored in the background) |
+| `GET`  | `answers/{id}/` | Status (`pending`/`processing`/`done`/`failed`) and, when done, the score |
 | `POST` | `update_progress/` | Mark a phrase complete |
 | `GET`  | `get_progress/` | Phrases with completion status and scores |
 
@@ -85,7 +99,8 @@ backend/server/
                              asr.py (Wav2Vec 2.0), scoring.py, tests, seed data
   Dockerfile, requirements*.txt
 frontend/apd/                Next.js app (routes: /, /login, /register, /home, /practice)
-docker-compose.yml           Postgres + API + web
+docker-compose.yml           Postgres + Redis + API + Celery worker + web
+loadtest/                    Locust load test for the scoring pipeline
 .github/workflows/ci.yml     tests, lint, type-check, image builds
 ```
 
@@ -114,6 +129,7 @@ cd backend/server
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-ml.txt
 export DJANGO_DEBUG=1       # local development defaults (SQLite, insecure dev key)
+export CELERY_TASK_ALWAYS_EAGER=1   # run scoring inline; no Redis needed
 python manage.py migrate
 python manage.py seed_phrases
 python manage.py runserver  # http://localhost:8000
@@ -134,7 +150,19 @@ npm run dev                 # http://localhost:3000
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated hosts | `localhost,127.0.0.1` |
 | `CORS_ALLOWED_ORIGINS` | Frontend origins allowed to call the API | `http://localhost:3000` |
 | `AUTH_COOKIE_SECURE` | `Secure` flag on the auth cookie | on unless `DJANGO_DEBUG` |
+| `CELERY_BROKER_URL` | Redis URL for the job queue | `redis://localhost:6379/0` |
+| `CELERY_TASK_ALWAYS_EAGER` | Run tasks inline (dev/tests, no broker) | `0` |
 | `NEXT_PUBLIC_API_URL` | API origin used by the frontend (build time) | `http://localhost:8000` |
+
+### Load testing
+
+```bash
+pip install locust
+locust -f loadtest/locustfile.py --host http://localhost:8000 --headless -u 20 -r 2 -t 3m
+```
+
+Reports time-to-accept, per-poll latency and end-to-end time until a score is
+available. Try `--scale worker=N` to see throughput scale with workers.
 
 ### Tests
 
@@ -151,8 +179,7 @@ progress.
 
 This is an academic project, not a production system:
 
-- Transcription runs synchronously inside the request. Moving it to a background
-  worker queue is the next planned step.
+- The API and workers share a media volume; audio will move to object storage.
 - Audio and phrase media are stored on the local filesystem.
 - The model is trained on typical read English speech, and scoring is a
   string-similarity heuristic over its transcript, not a phoneme-level
