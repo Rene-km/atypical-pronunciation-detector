@@ -16,132 +16,147 @@ words that need work.
 ## Features
 
 - **Browser-based audio capture** — records speech with the MediaStream
-  Recording API and sends it to the backend as base64-encoded WAV.
+  Recording API, converts it to WAV in the browser and uploads it as base64.
 - **Speech-to-text** — Wav2Vec 2.0 (`WAV2VEC2_ASR_BASE_960H`) + greedy CTC
-  decoding, with automatic resampling to the model's sample rate.
-- **Pronunciation scoring** — word-level alignment of the learner transcript
-  against the target phrase using `difflib.SequenceMatcher`, returning a
-  similarity percentage per word.
-- **Difficulty modules** — Easy / Medium / Hard phrase sets.
+  decoding, with mono down-mixing and resampling to the model's sample rate.
+  The model loads lazily, once per process.
+- **Pronunciation scoring** — the learner transcript is aligned to the target
+  phrase with a sequence diff (so a skipped or extra word doesn't throw off the
+  rest of the sentence) and each target word gets a similarity percentage, plus
+  an overall score.
+- **Difficulty modules** — Easy / Medium / Hard phrase sets, seeded with 30
+  phrases and reference audio.
 - **Progress tracking** — completed phrases and per-difficulty scores persisted
   per user, shown on a dashboard with charts and sortable tables.
-- **Authentication** — email + password accounts, JWT issued in an `httpOnly`
-  cookie, with route protection enforced in Next.js middleware.
+- **Authentication** — email + password accounts, JWT in an `httpOnly`
+  `SameSite` cookie, verified by a DRF authentication class; recordings are
+  private to the user who made them.
 
 ## Tech stack
 
 | Layer      | Technology |
 |------------|------------|
 | Frontend   | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, shadcn/ui, TanStack Query, TanStack Table, Recharts |
-| Backend    | Django 5, Django REST Framework, PyJWT |
-| ML / audio | PyTorch, torchaudio (Wav2Vec 2.0), pydub, FFmpeg |
-| Database   | SQLite (development) |
-| Testing    | Jest + React Testing Library (frontend) |
+| Backend    | Django 5, Django REST Framework, PyJWT, drf-spectacular (OpenAPI), Gunicorn |
+| ML / audio | PyTorch, torchaudio (Wav2Vec 2.0), soundfile |
+| Database   | PostgreSQL 16 (SQLite fallback for quick local runs) |
+| DevOps     | Docker + Docker Compose, GitHub Actions CI |
+| Testing    | pytest / Django test client (backend), Jest + React Testing Library (frontend) |
 
 ## Architecture
 
 ```
 Browser (Next.js)                     Django REST API
 ─────────────────                     ───────────────
-record audio ──► base64 WAV ─────────► POST /api/answers/post/
-                                          └─ decode & store as .wav
-request score ───────────────────────► GET  /api/answers/{id}/
+record audio ──► base64 WAV ─────────► POST /api/v1/answers/
+                                          └─ validate, decode, store as .wav
+request score ───────────────────────► GET  /api/v1/answers/{id}/
                                           ├─ torchaudio.load + resample
                                           ├─ Wav2Vec 2.0 ► logits
                                           ├─ greedy CTC decode ► transcript
-                                          └─ word-level compare vs phrase
-       ◄───────────────────────────────  { learner_transcript, per-word similarity }
+                                          └─ align + score words vs phrase
+       ◄───────────────────────────────  { learner_transcript, comparison_results, overall_score }
 ```
 
-### Key API endpoints
+Interactive API documentation (Swagger UI) is served at `/api/docs/` and the
+OpenAPI schema at `/api/schema/`.
+
+### Key API endpoints (all under `/api/v1/`)
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `POST` | `/api/register/` | Create an account |
-| `POST` | `/api/login/` | Authenticate, set JWT cookie |
-| `POST` | `/api/logout/` | Clear JWT cookie |
-| `GET`  | `/api/user/` | Current user details |
-| `GET`  | `/api/phrases/`, `/api/phrases/{id}/` | Practice phrases |
-| `POST` | `/api/answers/post/` | Submit a recorded answer |
-| `GET`  | `/api/answers/{id}/` | Transcribe answer and score pronunciation |
-| `POST` | `/api/update_progress/` | Mark a phrase complete |
-| `GET`  | `/api/get_progress/` | Phrases with completion status and scores |
+| `POST` | `register/` | Create an account |
+| `POST` | `login/` | Authenticate, set JWT cookie |
+| `POST` | `logout/` | Clear JWT cookie |
+| `GET`  | `user/` | Current user details |
+| `GET`  | `phrases/`, `phrases/{id}/` | Practice phrases (paginated list) |
+| `GET`  | `answers/` | Your submitted answers (paginated) |
+| `POST` | `answers/` | Submit a base64 WAV recording |
+| `GET`  | `answers/{id}/` | Transcribe an answer and score pronunciation |
+| `POST` | `update_progress/` | Mark a phrase complete |
+| `GET`  | `get_progress/` | Phrases with completion status and scores |
 
 ## Repository layout
 
 ```
-backend/
-  server/
-    server/                  Django project (settings, urls, wsgi/asgi)
-    atypical_pronunciation/   app: models, DRF views, serializers, ML pipeline
-    manage.py
-    requirements.txt
-frontend/
-  apd/                       Next.js app (App Router)
-    app/                     routes: /, /login, /register, /home, /practice
-    components/              shadcn/ui primitives and blocks
-    __tests__/               Jest tests
+backend/server/
+  server/                    Django project (settings, urls, wsgi/asgi)
+  atypical_pronunciation/    models, DRF views, serializers, auth,
+                             asr.py (Wav2Vec 2.0), scoring.py, tests, seed data
+  Dockerfile, requirements*.txt
+frontend/apd/                Next.js app (routes: /, /login, /register, /home, /practice)
+docker-compose.yml           Postgres + API + web
+.github/workflows/ci.yml     tests, lint, type-check, image builds
 ```
 
-## Running locally
+## Running it
 
-### Prerequisites
-
-- Python 3.10+
-- Node.js 18+
-- FFmpeg on your system (or set explicit binary paths — see below)
-
-### Backend
+### Docker (recommended)
 
 ```bash
+cp .env.example .env        # then set real secrets
+docker compose up --build
+```
+
+- App: http://localhost:3000
+- API docs: http://localhost:8000/api/docs/
+
+The API container applies migrations and loads the starter phrases on start.
+The first transcription downloads the Wav2Vec 2.0 weights (~360 MB).
+
+### Without Docker
+
+Requires Python 3.10–3.12 and Node.js 20+.
+
+```bash
+# backend
 cd backend/server
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-
-# Optional: provide a real secret key (a dev fallback is used otherwise)
-export DJANGO_SECRET_KEY="your-random-secret"
-
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r requirements-ml.txt
+export DJANGO_DEBUG=1       # local development defaults (SQLite, insecure dev key)
 python manage.py migrate
-python manage.py runserver          # http://localhost:8000
-```
+python manage.py seed_phrases
+python manage.py runserver  # http://localhost:8000
 
-`backend/server/server/settings.py` currently sets `FFMPEG_PATH` /
-`FFPROBE_PATH` to hard-coded Windows paths for pydub. Update these to point at
-your own FFmpeg/FFprobe binaries (or the platform's `ffmpeg` on `PATH`) before
-submitting recordings.
-
-The database ships empty. Create an admin user with
-`python manage.py createsuperuser` and add `Module` / `Phrase` rows via
-`/admin/` to populate practice content.
-
-### Frontend
-
-```bash
+# frontend (second terminal)
 cd frontend/apd
 npm install
-npm run dev                         # http://localhost:3000
+npm run dev                 # http://localhost:3000
 ```
 
-The frontend expects the API at `http://localhost:8000`.
+### Configuration
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `DJANGO_SECRET_KEY` | Signs sessions and JWTs. **Required** unless `DJANGO_DEBUG=1`. | — |
+| `DJANGO_DEBUG` | Local development mode | `0` |
+| `DATABASE_URL` | e.g. `postgres://user:pass@host:5432/db` | local SQLite file |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated hosts | `localhost,127.0.0.1` |
+| `CORS_ALLOWED_ORIGINS` | Frontend origins allowed to call the API | `http://localhost:3000` |
+| `AUTH_COOKIE_SECURE` | `Secure` flag on the auth cookie | on unless `DJANGO_DEBUG` |
+| `NEXT_PUBLIC_API_URL` | API origin used by the frontend (build time) | `http://localhost:8000` |
 
 ### Tests
 
 ```bash
-cd frontend/apd
-npm test
+cd backend/server && pip install -r requirements-dev.txt && python -m pytest
+cd frontend/apd && npm test
 ```
+
+The backend suite (no PyTorch needed — transcription is mocked) covers
+authentication, per-user access control, upload validation, scoring and
+progress.
 
 ## Notes and limitations
 
-This is an academic proof of concept, not a production system:
+This is an academic project, not a production system:
 
-- Auth uses a static string to sign JWTs and `CORS_ORIGIN_ALLOW_ALL`; `DEBUG`
-  is on. These need hardening before any real deployment.
-- The API URL is hard-coded in the frontend rather than configured via
-  environment variables.
-- SQLite and local filesystem media storage are used throughout.
-- Scoring is a lightweight string-similarity heuristic over the ASR transcript,
-  not a phoneme-level pronunciation assessment.
+- Transcription runs synchronously inside the request. Moving it to a background
+  worker queue is the next planned step.
+- Audio and phrase media are stored on the local filesystem.
+- The model is trained on typical read English speech, and scoring is a
+  string-similarity heuristic over its transcript, not a phoneme-level
+  assessment of atypical pronunciation.
 
 ## References
 
