@@ -1,3 +1,4 @@
+import { API_URL } from '@/lib/api'
 import React from 'react'
 import {
     Menubar,
@@ -15,7 +16,7 @@ const PrivateNavbar = () => {
     const logout = async () => {
 
    
-        await fetch('http://localhost:8000/api/logout/', {
+        await fetch(`${API_URL}/logout/`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             credentials: 'include',

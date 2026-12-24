@@ -1,5 +1,6 @@
 "use client"
 
+import { API_URL } from '@/lib/api'
 import { useRouter } from 'next/navigation'
 import { Button } from "@/components/ui/button"
 import { z } from 'zod'
@@ -52,13 +53,15 @@ const RegisterForm = () => {
 // onSubmit function that sends Post request
     async function onSubmit(values: z.infer<typeof formSchema>) {
     
-        await fetch('http://localhost:8000/api/register/', {
+        const response = await fetch(`${API_URL}/register/`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(values)
       });
-    
-        await router.push('/login');
+
+        if (response.ok) {
+          await router.push('/login');
+        }
       }
 
   return (

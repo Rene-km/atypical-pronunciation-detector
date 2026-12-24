@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { useEffect, useState, useRef } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { getPhrase, answerPost, getAnswer, updateProgress } from '@/my-api';
+import { mediaUrl } from '@/lib/api';
 import { useParams } from 'next/navigation'
 
 interface ComparisonResult {
@@ -83,7 +84,6 @@ const getAnswerQuery = useQuery({
       if (!answer) {
         throw new Error('Fetched answer is undefined');
       }
-      progressMutation.mutate({ slug: Number(slug) });
       return answer;
     } catch (error) {
       console.error('Error fetching answer:', error);
@@ -98,6 +98,14 @@ const progressMutation = useMutation({
     return updateProgress(slug)
   },
 })
+
+// Record progress once, when the scored answer has come back
+useEffect(() => {
+  if (getAnswerQuery.isSuccess) {
+    progressMutation.mutate({ slug: Number(slug) })
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [getAnswerQuery.isSuccess, id])
 
 // Add mutation for answerPost
 const answerMutation = useMutation({
@@ -291,7 +299,7 @@ function playAudio() {
       <div className='flex flex-col justify-between items-center'>
       <div className='flex flex-auto'>
         {data && (
-          <audio src={`http://localhost:8000/${data.audio}`} ref={audioRef}></audio>
+          <audio src={mediaUrl(data.audio)} ref={audioRef}></audio>
         )}
         
       <Button variant="ghost" size="icon" className='rounded-full h-20 w-20' onClick={playAudio}>

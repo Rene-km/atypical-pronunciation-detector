@@ -1,5 +1,6 @@
 "use client"
 
+import { API_URL } from '@/lib/api'
 import { useRouter } from 'next/navigation'
 import { Button } from "@/components/ui/button"
 import { z } from 'zod'
@@ -49,7 +50,7 @@ const LoginForm = () => {
   // onSubmit function that sends Post request
   async function onSubmit(values: z.infer<typeof formSchema>) {
     
-    const response  = await fetch('http://localhost:8000/api/login/', {
+    const response  = await fetch(`${API_URL}/login/`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       credentials: 'include',
@@ -58,7 +59,7 @@ const LoginForm = () => {
 
   if(!response.ok) {
     const errorData = await response.json();
-        setMessage(errorData.message || 'Incorrect Details. Please try again.');
+        setMessage(errorData.detail || 'Incorrect Details. Please try again.');
         return;
   }
     await router.push('/home');
