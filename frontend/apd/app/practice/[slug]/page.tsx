@@ -298,7 +298,7 @@ function playAudio() {
     <div className='container flex flex-auto self-center justify-center py-20'>
       <div className='flex flex-col justify-between items-center'>
       <div className='flex flex-auto'>
-        {data && (
+        {data?.audio && (
           <audio src={mediaUrl(data.audio)} ref={audioRef}></audio>
         )}
         

@@ -7,6 +7,7 @@ from unittest import mock
 
 import jwt
 from django.conf import settings
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
@@ -204,3 +205,16 @@ class DocsTests(ApiTestCase):
         r = self.client.get("/api/schema/")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"/api/v1/answers/", r.content)
+
+
+class SeedCommandTests(ApiTestCase):
+    def test_seed_phrases_is_idempotent_and_attaches_audio(self):
+        Phrase.objects.all().delete()
+        Module.objects.all().delete()
+        call_command("seed_phrases", stdout=io.StringIO())
+        total = Phrase.objects.count()
+        self.assertEqual(total, 30)
+        self.assertEqual(list(Module.objects.order_by("id").values_list("diff", flat=True)), ["Easy", "Medium", "Hard"])
+        self.assertTrue(all(p.audio.name.endswith(".mp3") for p in Phrase.objects.all()))
+        call_command("seed_phrases", stdout=io.StringIO())
+        self.assertEqual(Phrase.objects.count(), total)

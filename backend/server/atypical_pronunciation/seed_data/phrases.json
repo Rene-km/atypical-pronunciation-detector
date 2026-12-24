@@ -1,0 +1,152 @@
+[
+  {
+    "level": "Easy",
+    "phrase": "The sun is shining",
+    "audio": "The_sun_is_shining.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "I like to eat apples",
+    "audio": "I_like_to_eat_apples.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "She is my best friend",
+    "audio": "She_is_my_best_friend.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "We play soccer on Sundays",
+    "audio": "We_play_soccer_on_Sundays.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "The cat sleeps on the bed",
+    "audio": "The_cat_sleeps_on_the_bed.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "He drinks a glass of water",
+    "audio": "He_drinks_a_glass_of_water.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "They go to school every day",
+    "audio": "They_go_to_school_every_day.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "I love reading short stories",
+    "audio": "I_love_reading_short_stories.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "The baby is crying",
+    "audio": "The_baby_is_crying.mp3"
+  },
+  {
+    "level": "Easy",
+    "phrase": "We saw a bird in the tree",
+    "audio": "We_saw_a_bird_in_the_tree.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "She enjoys painting landscapes in her free time",
+    "audio": "She_enjoys_painting_landscapes_in_her_free_time.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "We walked along the beach as the sun set",
+    "audio": "We_walked_along_the_beach_as_the_sun_set.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "My brother is learning how to play the guitar",
+    "audio": "My_brother_is_learning_how_to_play_the_guitar.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "We felt satisfied after drinking cold water",
+    "audio": "We_felt_satisfied_after_drinking_cold_water.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "The restaurant serves delicious Italian pasta",
+    "audio": "The_restaurant_serves_delicious_Italian_pasta.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "He forgot his umbrella and got wet in the rain",
+    "audio": "He_forgot_his_umbrella_and_got_wet_in_the_rain.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "They decided to watch a movie after dinner",
+    "audio": "They_decided_to_watch_a_movie_after_dinner.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "She practiced every day to improve her skills",
+    "audio": "She_practiced_every_day_to_improve_her_skills.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "Our teacher gave us an interesting history lesson",
+    "audio": "Our_teacher_gave_us_an_interesting_history_lesson.mp3"
+  },
+  {
+    "level": "Medium",
+    "phrase": "The little boy was afraid of the dark",
+    "audio": "The_little_boy_was_afraid_of_the_dark.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "Despite the unfavorable conditions the expedition continued",
+    "audio": "Despite_the_unfavorable_conditions_the_expedition_continued.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "She meticulously organized her extensive collection of antiques",
+    "audio": "She_meticulously_organized_her_extensive_collection_of_antiques.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "The scientist formulated a hypothesis based on his observations",
+    "audio": "The_scientist_formulated_a_hypothesis_based_on_his_observations.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "The entrepreneur's innovative approach revolutionized the industry",
+    "audio": "The_entrepreneurs_innovative_approach_revolutionized_the_industry.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "Navigating through the labyrinthine streets was a daunting task",
+    "audio": "Navigating_through_the_labyrinthine_streets_was_a_daunting_task.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "The professor elucidated the intricacies of quantum mechanics",
+    "audio": "The_professor_elucidated_the_intricacies_of_quantum_mechanics.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "An astonishing display of perseverance led to his ultimate success",
+    "audio": "An_astonishing_display_of_perseverance_led_to_his_ultimate_success.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "A cacophony of sounds reverberated through the vast cathedral",
+    "audio": "A_cacophony_of_sounds_reverberated_through_the_vast_cathedral.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "The culmination of years of dedication resulted in an extraordinary breakthrough",
+    "audio": "The_culmination_of_years_of_dedication_resulted_in_an_extraordinary_breakthrough.mp3"
+  },
+  {
+    "level": "Hard",
+    "phrase": "The intricacies of astrophysics continue to baffle even the most brilliant minds",
+    "audio": "The_intricacies_of_astrophysics_continue_to_baffle_even_the_most_brilliant_minds.mp3"
+  }
+]
