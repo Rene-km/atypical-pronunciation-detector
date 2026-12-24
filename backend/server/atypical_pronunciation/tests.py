@@ -258,3 +258,121 @@ class SeedCommandTests(ApiTestCase):
         self.assertTrue(all(p.audio.name.endswith(".mp3") for p in Phrase.objects.all()))
         call_command("seed_phrases", stdout=io.StringIO())
         self.assertEqual(Phrase.objects.count(), total)
+
+
+S3_SETTINGS = dict(
+    USE_S3=True,
+    AWS_STORAGE_BUCKET_NAME="apd-test-bucket",
+    AWS_S3_REGION_NAME="eu-west-1",
+    STORAGES={
+        "default": {"BACKEND": "storages.backends.s3.S3Storage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    },
+)
+
+
+@override_settings(**S3_SETTINGS)
+class S3UploadTests(ApiTestCase):
+    """Presigned direct uploads, against a mocked S3 (moto)."""
+
+    def setUp(self):
+        super().setUp()
+        import boto3
+        from moto import mock_aws
+
+        self.mock = mock_aws()
+        self.mock.start()
+        self.addCleanup(self.mock.stop)
+        self.s3 = boto3.client("s3", region_name="eu-west-1")
+        self.s3.create_bucket(
+            Bucket="apd-test-bucket",
+            CreateBucketConfiguration={"LocationConstraint": "eu-west-1"},
+        )
+        self.login()
+
+    def put(self, key, body):
+        self.s3.put_object(Bucket="apd-test-bucket", Key=key, Body=body, ContentType="audio/wav")
+
+    def wav_bytes(self):
+        return base64.b64decode(make_wav_b64())
+
+    def submit(self, **payload):
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post("/api/v1/answers/", {"question": self.phrase.id, **payload}, format="json")
+
+    def test_upload_url_is_scoped_to_the_caller(self):
+        r = self.client.post("/api/v1/answers/upload-url/")
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertTrue(body["key"].startswith(f"uploads/{self.user.id}/"))
+        self.assertIn("apd-test-bucket", body["url"])
+        self.assertEqual(body["fields"]["key"], body["key"])
+        self.assertIn("policy", body["fields"])
+
+    def test_upload_url_requires_auth(self):
+        self.assertEqual(APIClient().post("/api/v1/answers/upload-url/").status_code, 401)
+
+    def test_full_flow_uploads_to_s3_then_worker_scores_from_s3(self):
+        key = self.client.post("/api/v1/answers/upload-url/").json()["key"]
+        self.put(key, self.wav_bytes())
+        r = self.submit(audio_key=key)
+        self.assertEqual(r.status_code, 202, r.content)
+        answer = Answer.objects.get(pk=r.json()["id"])
+        self.assertEqual(answer.audio.name, key)
+        body = self.client.get(f"/api/v1/answers/{answer.id}/").json()
+        self.assertEqual(body["status"], "done")
+        self.transcribe.assert_called_once()
+
+    def test_base64_still_stores_in_s3_when_enabled(self):
+        r = self.submit(audio_base64=make_wav_b64())
+        self.assertEqual(r.status_code, 202)
+        name = Answer.objects.get(pk=r.json()["id"]).audio.name
+        self.s3.head_object(Bucket="apd-test-bucket", Key=name)  # exists in the bucket
+
+    def test_rejects_another_users_key(self):
+        key = f"uploads/{self.other.id}/abc.wav"
+        self.put(key, self.wav_bytes())
+        self.assertEqual(self.submit(audio_key=key).status_code, 400)
+
+    def test_rejects_key_that_was_never_uploaded(self):
+        self.assertEqual(self.submit(audio_key=f"uploads/{self.user.id}/missing.wav").status_code, 400)
+
+    def test_rejects_non_wav_object(self):
+        key = f"uploads/{self.user.id}/fake.wav"
+        self.put(key, b"definitely not a wav file")
+        self.assertEqual(self.submit(audio_key=key).status_code, 400)
+
+    def test_rejects_path_traversal(self):
+        self.assertEqual(self.submit(audio_key=f"uploads/{self.user.id}/../{self.other.id}/x.wav").status_code, 400)
+
+    def test_requires_exactly_one_audio_source(self):
+        self.assertEqual(self.submit().status_code, 400)
+        key = f"uploads/{self.user.id}/x.wav"
+        self.put(key, self.wav_bytes())
+        self.assertEqual(self.submit(audio_key=key, audio_base64=make_wav_b64()).status_code, 400)
+
+
+class DirectUploadDisabledTests(ApiTestCase):
+    def test_upload_url_is_501_without_s3_and_audio_key_rejected(self):
+        self.login()
+        self.assertEqual(self.client.post("/api/v1/answers/upload-url/").status_code, 501)
+        r = self.client.post("/api/v1/answers/", {"question": self.phrase.id, "audio_key": "uploads/1/x.wav"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+
+class SqsBrokerSettingsTests(TestCase):
+    def test_sqs_transport_options(self):
+        import importlib
+        import os
+
+        from server import settings as settings_module
+
+        env = {"CELERY_BROKER_URL": "sqs://", "SQS_QUEUE_URL": "https://sqs.eu-west-1.amazonaws.com/123/apd-scoring", "DJANGO_SECRET_KEY": "x" * 40}
+        with mock.patch.dict(os.environ, env):
+            reloaded = importlib.reload(settings_module)
+            opts = dict(reloaded.CELERY_BROKER_TRANSPORT_OPTIONS)
+            timeout = reloaded.CELERY_TASK_TIME_LIMIT
+        importlib.reload(settings_module)
+        self.assertEqual(opts["region"], "eu-west-1")
+        self.assertGreater(opts["visibility_timeout"], timeout)
+        self.assertEqual(opts["predefined_queues"]["apd-scoring"]["url"], env["SQS_QUEUE_URL"])

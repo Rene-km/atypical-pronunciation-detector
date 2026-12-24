@@ -12,6 +12,7 @@ urlpatterns = [
     path("phrases/", views.PhraseList.as_view(), name="phrase-list"),
     path("phrases/<int:pk>/", views.PhraseDetail.as_view(), name="phrase-detail"),
     path("answers/", views.AnswerListCreate.as_view(), name="answer-list"),
+    path("answers/upload-url/", views.UploadUrlView.as_view(), name="answer-upload-url"),
     path("answers/post/", views.AnswerListCreate.as_view(), name="answer-post"),  # legacy alias
     path("answers/<int:pk>/", views.AnswerDetail.as_view(), name="answer-detail"),
 ]

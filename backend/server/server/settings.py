@@ -157,9 +157,28 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", BASE_DIR / "media"))
 # Serve uploaded media from Django itself (dev/demo only; use S3/CDN in production).
-SERVE_MEDIA = env_bool("SERVE_MEDIA", DEBUG)
+SERVE_MEDIA = env_bool("SERVE_MEDIA", DEBUG and not os.environ.get("AWS_STORAGE_BUCKET_NAME"))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Uploaded media (phrase prompts and learner recordings) goes to a private S3
+# bucket when AWS_STORAGE_BUCKET_NAME is set, otherwise to MEDIA_ROOT on disk.
+# On AWS, credentials come from the task's IAM role; nothing is stored here.
+AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "")
+AWS_S3_REGION_NAME = os.environ.get("AWS_REGION", "eu-west-1")
+USE_S3 = bool(AWS_STORAGE_BUCKET_NAME)
+AWS_S3_SIGNATURE_VERSION = "s3v4"
+AWS_QUERYSTRING_AUTH = True          # bucket is private: URLs are short-lived signed links
+AWS_QUERYSTRING_EXPIRE = 3600
+AWS_DEFAULT_ACL = None
+AWS_S3_FILE_OVERWRITE = False
+
+STORAGES = {
+    "default": {
+        "BACKEND": "storages.backends.s3.S3Storage" if USE_S3 else "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
 
 
 # --- Audio uploads ---------------------------------------------------------
@@ -181,3 +200,18 @@ CELERY_TASK_ACKS_LATE = True            # re-deliver if a worker dies mid-task
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1   # long tasks: don't hoard messages
 CELERY_TASK_TIME_LIMIT = int(os.environ.get("CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_TASK_DEFAULT_QUEUE = os.environ.get("CELERY_QUEUE_NAME", "apd-scoring")
+
+if CELERY_BROKER_URL.startswith("sqs"):
+    # Use Amazon SQS (broker URL "sqs://"; credentials from the IAM role).
+    # visibility_timeout must exceed the task time limit or SQS re-delivers
+    # a message that is still being processed.
+    CELERY_BROKER_TRANSPORT_OPTIONS = {
+        "region": AWS_S3_REGION_NAME,
+        "visibility_timeout": CELERY_TASK_TIME_LIMIT + 60,
+        "wait_time_seconds": 20,   # long polling: fewer empty receives, lower cost
+    }
+    if os.environ.get("SQS_QUEUE_URL"):  # queue is created by Terraform, not by Celery
+        CELERY_BROKER_TRANSPORT_OPTIONS["predefined_queues"] = {
+            CELERY_TASK_DEFAULT_QUEUE: {"url": os.environ["SQS_QUEUE_URL"]}
+        }

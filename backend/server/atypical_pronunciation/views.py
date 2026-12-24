@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from .authentication import issue_token
 from .models import Answer, Phrase, Progress, User
+from . import uploads
 from .tasks import score_answer
 from .serializers import AnswerSerializer, PhraseSerializer, UserSerializer
 
@@ -143,6 +144,19 @@ class AnswerListCreate(generics.ListCreateAPIView):
         # Enqueue only once the row is committed, or the worker may not find it.
         transaction.on_commit(lambda: score_answer.delay(answer.id))
         return Response(serializer.data, status=status.HTTP_202_ACCEPTED)
+
+
+class UploadUrlView(APIView):
+    """Get a short-lived presigned S3 POST to upload a recording directly."""
+
+    @extend_schema(request=None, responses={200: {"type": "object"}, 501: {"type": "object"}})
+    def post(self, request):
+        if not settings.USE_S3:
+            return Response(
+                {"detail": "Direct uploads are not configured; send audio_base64 instead."},
+                status=status.HTTP_501_NOT_IMPLEMENTED,
+            )
+        return Response(uploads.create_presigned_upload(request.user.id))
 
 
 class AnswerDetail(APIView):

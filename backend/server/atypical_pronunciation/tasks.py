@@ -1,4 +1,6 @@
 import logging
+import os
+import tempfile
 
 from celery import shared_task
 from django.utils import timezone
@@ -23,7 +25,7 @@ def score_answer(self, answer_id: int) -> None:
 
     Answer.objects.filter(pk=answer_id).update(status=Answer.Status.PROCESSING)
     try:
-        transcript = asr.transcribe(answer.audio.path)
+        transcript = _transcribe_stored_audio(answer)
         result = scoring.compare_transcripts(answer.question.phrase, transcript)
     except OSError as exc:
         if self.request.retries < self.max_retries:
@@ -39,6 +41,20 @@ def score_answer(self, answer_id: int) -> None:
             error="",
             processed_at=timezone.now(),
         )
+
+
+def _transcribe_stored_audio(answer: Answer) -> str:
+    """Fetch the recording from whichever storage backend holds it and transcribe it."""
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        try:
+            with answer.audio.open("rb") as stored:
+                for chunk in stored.chunks():
+                    tmp.write(chunk)
+            tmp.close()
+            return asr.transcribe(tmp.name)
+        finally:
+            tmp.close()
+            os.unlink(tmp.name)
 
 
 def _fail(answer_id: int, exc: Exception) -> None:
