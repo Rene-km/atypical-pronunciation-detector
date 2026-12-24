@@ -1,0 +1,5 @@
+# Speech-recognition dependencies (only needed where inference runs)
+torch==2.5.1
+torchaudio==2.5.1
+soundfile>=0.13,<0.14
+numpy>=1.26,<3
