@@ -1,0 +1,50 @@
+# Local full-stack environment:  docker compose up --build
+#   web  http://localhost:3000
+#   api  http://localhost:8000/api/docs/
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: apd
+      POSTGRES_USER: apd
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-apd-local-password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apd -d apd"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend/server
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-compose-secret-change-me-0123456789abcdef}
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      DATABASE_URL: postgres://apd:${POSTGRES_PASSWORD:-apd-local-password}@db:5432/apd
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      CSRF_TRUSTED_ORIGINS: http://localhost:3000
+      AUTH_COOKIE_SECURE: "0"   # plain http on localhost
+      SERVE_MEDIA: "1"          # dev only; S3/CDN in production
+      MEDIA_ROOT: /app/media
+    volumes:
+      - media:/app/media
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend/apd
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  media:
