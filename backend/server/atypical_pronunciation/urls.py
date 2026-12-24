@@ -1,16 +1,17 @@
 from django.urls import path
-from .views import *
+
+from . import views
 
 urlpatterns = [
-    path('register/', RegisterView.as_view()),
-    path('login/', LoginView.as_view()),
-    path('user/', UserView.as_view()),
-    path('logout/', LogoutView.as_view()),
-    path('update_progress/', UpdateProgressView.as_view()),
-    path('get_progress/', UserProgressView.as_view()),
-    path('answers/', AnswerGet.as_view(), name='answer-list'),
-    path('answers/<int:pk>/', AnswerGet.as_view(), name='answer-detail'),
-    path('answers/post/', AnswerPost.as_view(), name='answer-post'),
-    path('phrases/', PhraseGet.as_view(), name='phrase-list'),
-    path('phrases/<int:pk>/', PhraseGet.as_view(), name='phrase-detail'),
+    path("register/", views.RegisterView.as_view(), name="register"),
+    path("login/", views.LoginView.as_view(), name="login"),
+    path("logout/", views.LogoutView.as_view(), name="logout"),
+    path("user/", views.UserView.as_view(), name="user"),
+    path("get_progress/", views.UserProgressView.as_view(), name="progress"),
+    path("update_progress/", views.UpdateProgressView.as_view(), name="update-progress"),
+    path("phrases/", views.PhraseList.as_view(), name="phrase-list"),
+    path("phrases/<int:pk>/", views.PhraseDetail.as_view(), name="phrase-detail"),
+    path("answers/", views.AnswerListCreate.as_view(), name="answer-list"),
+    path("answers/post/", views.AnswerListCreate.as_view(), name="answer-post"),  # legacy alias
+    path("answers/<int:pk>/", views.AnswerDetail.as_view(), name="answer-detail"),
 ]

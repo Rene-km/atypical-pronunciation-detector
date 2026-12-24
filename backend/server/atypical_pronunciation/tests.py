@@ -1,130 +1,206 @@
-from django.test import TestCase
-from django.core.files.base import ContentFile
-from atypical_pronunciation.models import *
 import base64
-
-class UserModelTest(TestCase):
-    def setUp(self):
-        """Create a test user before each test"""
-        self.user = User.objects.create_user(email="test@example.com", password="securepass", name="Test User")
-
-    def test_user_creation(self):
-        """Ensure the user is created correctly"""
-        self.assertEqual(self.user.email, "test@example.com")
-        self.assertTrue(self.user.check_password("securepass"))
-
-    def test_user_str(self):
-        """Test string representation of the user"""
-        self.assertEqual(str(self.user), "test@example.com")  # Default __str__ from AbstractUser
-
-
-class ModuleModelTest(TestCase):
-    def setUp(self):
-        self.module = Module.objects.create(diff="Medium")
-
-    def test_module_creation(self):
-        """Ensure module is created correctly"""
-        self.assertEqual(self.module.diff, "Medium")
-
-    def test_module_str(self):
-        """Test string representation of Module"""
-        self.assertEqual(str(self.module), "Medium")
-
-
-class PhraseModelTest(TestCase):
-    def setUp(self):
-        self.module = Module.objects.create(diff="Easy")
-        self.phrase = Phrase.objects.create(phrase="Hello World", module=self.module)
-
-    def test_phrase_creation(self):
-        """Ensure phrase is created correctly"""
-        self.assertEqual(self.phrase.phrase, "Hello World")
-        self.assertEqual(self.phrase.module.diff, "Easy")
-
-    def test_phrase_str(self):
-        """Test string representation of Phrase"""
-        self.assertEqual(str(self.phrase), "Hello World")
-
-
-class ProgressModelTest(TestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(email="test@example.com", password="securepass", name="Test User")
-        self.module_easy = Module.objects.create(diff="Easy")
-        self.module_medium = Module.objects.create(diff="Medium")
-        self.module_hard = Module.objects.create(diff="Hard")
-
-        self.phrase_easy = Phrase.objects.create(phrase="Simple", module=self.module_easy)
-        self.phrase_medium = Phrase.objects.create(phrase="Challenging", module=self.module_medium)
-        self.phrase_hard = Phrase.objects.create(phrase="Difficult", module=self.module_hard)
-
-        self.progress = Progress.objects.create(user=self.user)
-        self.progress.completed_phrases.add(self.phrase_easy, self.phrase_medium, self.phrase_hard)
-        self.progress.update_scores()
-
-    def test_progress_update_scores(self):
-        """Ensure scores update correctly"""
-        self.assertEqual(self.progress.score_easy, 1)
-        self.assertEqual(self.progress.score_medium, 1)
-        self.assertEqual(self.progress.score_hard, 1)
-
-    def test_progress_str(self):
-        """Test string representation of Progress"""
-        self.assertEqual(str(self.progress), "test@example.com's Progress")
-
-
-class AnswerModelTest(TestCase):
-    def setUp(self):
-        self.module = Module.objects.create(diff="Easy")
-        self.phrase = Phrase.objects.create(phrase="Hello World", module=self.module)
-        self.audio_data = base64.b64encode(b'test_audio_data').decode('utf-8')
-        self.answer = Answer.objects.create(question=self.phrase, audio_base64=self.audio_data)
-
-    def test_answer_str(self):
-        """Ensure Answer model's string representation works"""
-        self.assertEqual(str(self.answer), f"Answer for: {self.phrase.phrase}")
-
-    def test_audio_decoding(self):
-        """Ensure the Answer model can decode Base64 and save the file"""
-        self.answer.decode_and_save_audio()
-        self.assertIsNotNone(self.answer.audio)  # Ensure file is saved
-        self.assertTrue(self.answer.audio.name.endswith('.wav'))  # Ensure it's a WAV file
-
-import base64
+import datetime
 import io
-from django.core.files.uploadedfile import SimpleUploadedFile
-from pydub import AudioSegment
+import tempfile
+import wave
+from unittest import mock
+
+import jwt
+from django.conf import settings
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from . import scoring
+from .models import Answer, Module, Phrase, Progress, User
 
 
-class AnswerTests(TestCase):
+def make_wav_b64(seconds: float = 0.1, rate: int = 16000) -> str:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(rate * seconds))
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+class ScoringTests(TestCase):
+    def test_exact_match_scores_100(self):
+        r = scoring.compare_transcripts("the cat sleeps", "the cat sleeps")
+        self.assertEqual([w["similarity"] for w in r["words"]], [100.0] * 3)
+        self.assertEqual(r["overall_score"], 100.0)
+
+    def test_skipped_word_does_not_shift_the_rest(self):
+        r = scoring.compare_transcripts("the cat sleeps on the bed", "the cat sleeps the bed")
+        by_word = [(w["native_word"], w["similarity"]) for w in r["words"]]
+        self.assertEqual(by_word[3], ("on", 0.0))
+        self.assertTrue(all(sim == 100.0 for word, sim in by_word if word != "on"))
+
+    def test_extra_words_are_reported_separately(self):
+        r = scoring.compare_transcripts("hello world", "hello big world")
+        self.assertEqual(r["extra_words"], ["big"])
+        self.assertEqual(len(r["words"]), 2)
+
+    def test_mispronounced_word_gets_partial_credit(self):
+        r = scoring.compare_transcripts("water", "wader")
+        self.assertGreater(r["words"][0]["similarity"], 0)
+        self.assertLess(r["words"][0]["similarity"], 100)
+
+    def test_empty_learner_transcript(self):
+        r = scoring.compare_transcripts("hello world", "")
+        self.assertEqual(r["overall_score"], 0.0)
+        self.assertEqual(len(r["words"]), 2)
+
+
+class ModelTests(TestCase):
+    def test_progress_scores_use_difficulty_counts(self):
+        user = User.objects.create_user(email="a@example.com", password="pass-12345", name="A")
+        easy, hard = Module.objects.create(diff="Easy"), Module.objects.create(diff="Hard")
+        p1 = Phrase.objects.create(phrase="one", module=easy)
+        p2 = Phrase.objects.create(phrase="two", module=easy)
+        p3 = Phrase.objects.create(phrase="three", module=hard)
+        progress = Progress.objects.create(user=user)
+        progress.completed_phrases.add(p1, p2, p3)
+        progress.update_scores()
+        self.assertEqual((progress.score_easy, progress.score_medium, progress.score_hard), (2, 0, 1))
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp(prefix="apd-test-media-"))
+class ApiTestCase(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(email="test@example.com", password="testpassword")
-        self.phrase = Phrase.objects.create(phrase="Hello World")
-        self.answer = self.create_answer()
+        self.client = APIClient()
+        self.user = User.objects.create_user(email="me@example.com", password="correct-horse-1", name="Me")
+        self.other = User.objects.create_user(email="you@example.com", password="correct-horse-2", name="You")
+        self.module = Module.objects.create(diff="Easy")
+        self.phrase = Phrase.objects.create(phrase="the cat sleeps", module=self.module)
 
-    def create_answer(self):
-        """Helper function to create an Answer instance with Base64 WAV"""
-        # Generate a short WAV file dynamically
-        audio = AudioSegment.silent(duration=1000)  # 1 second silent audio
-        wav_io = io.BytesIO()
-        audio.export(wav_io, format="wav")
-        wav_io.seek(0)
+    def login(self, email="me@example.com", password="correct-horse-1"):
+        return self.client.post("/api/v1/login/", {"email": email, "password": password}, format="json")
 
-        # Convert to Base64
-        base64_audio = base64.b64encode(wav_io.read()).decode("utf-8")
 
-        return Answer.objects.create(
-            question=self.phrase,
-            audio_base64=base64_audio
-        )
+class AuthTests(ApiTestCase):
+    def test_register_hides_password(self):
+        r = self.client.post("/api/v1/register/", {"name": "N", "email": "n@example.com", "password": "long-enough-1"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertNotIn("password", r.json())
+        self.assertTrue(User.objects.get(email="n@example.com").check_password("long-enough-1"))
 
-    def test_decode_and_save_audio(self):
-        """Test that Base64 WAV data is correctly decoded and saved"""
-        self.answer.decode_and_save_audio()
-        self.assertIsNotNone(self.answer.audio)
-        self.assertTrue(self.answer.audio.name.endswith(".wav"))
+    def test_register_rejects_short_password(self):
+        r = self.client.post("/api/v1/register/", {"name": "N", "email": "n@example.com", "password": "short"}, format="json")
+        self.assertEqual(r.status_code, 400)
 
-    def test_get_answer(self):
-        """Test retrieving an answer with Base64 WAV format"""
-        response = self.client.get(f"/api/answers/{self.answer.id}/")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("audio_base64", response.json()["answer_details"])
+    def test_login_sets_httponly_cookie(self):
+        r = self.login()
+        self.assertEqual(r.status_code, 200)
+        cookie = r.cookies[settings.AUTH_COOKIE_NAME]
+        self.assertTrue(cookie["httponly"])
+        self.assertEqual(cookie["samesite"], settings.AUTH_COOKIE_SAMESITE)
+
+    def test_bad_login_is_401_with_generic_message(self):
+        wrong_pw = self.login(password="nope")
+        unknown = self.login(email="ghost@example.com")
+        self.assertEqual(wrong_pw.status_code, 401)
+        self.assertEqual(wrong_pw.json(), unknown.json())
+
+    def test_protected_endpoints_require_auth(self):
+        for url in ["/api/v1/user/", "/api/v1/get_progress/", "/api/v1/phrases/", f"/api/v1/answers/1/"]:
+            self.assertEqual(self.client.get(url).status_code, 401, url)
+
+    def test_user_endpoint_returns_current_user(self):
+        self.login()
+        r = self.client.get("/api/v1/user/")
+        self.assertEqual(r.json()["email"], "me@example.com")
+
+    def test_token_signed_with_old_hardcoded_secret_is_rejected(self):
+        forged = jwt.encode({"id": self.user.id, "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)}, "secret", algorithm="HS256")
+        self.client.cookies[settings.AUTH_COOKIE_NAME] = forged
+        self.assertEqual(self.client.get("/api/v1/user/").status_code, 401)
+
+    def test_expired_token_is_rejected(self):
+        expired = jwt.encode({"id": self.user.id, "exp": datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)}, settings.SECRET_KEY, algorithm="HS256")
+        self.client.cookies[settings.AUTH_COOKIE_NAME] = expired
+        self.assertEqual(self.client.get("/api/v1/user/").status_code, 401)
+
+    def test_logout_clears_cookie(self):
+        self.login()
+        r = self.client.post("/api/v1/logout/")
+        self.assertEqual(r.cookies[settings.AUTH_COOKIE_NAME].value, "")
+
+
+class AnswerTests(ApiTestCase):
+    def post_answer(self, audio_b64):
+        return self.client.post("/api/v1/answers/", {"question": self.phrase.id, "audio_base64": audio_b64}, format="json")
+
+    def test_create_answer_stores_wav_for_current_user(self):
+        self.login()
+        r = self.post_answer(make_wav_b64())
+        self.assertEqual(r.status_code, 201)
+        self.assertNotIn("audio_base64", r.json())
+        answer = Answer.objects.get(pk=r.json()["id"])
+        self.assertEqual(answer.user, self.user)
+        self.assertTrue(answer.audio.name.endswith(".wav"))
+
+    def test_legacy_post_path_still_works(self):
+        self.login()
+        r = self.client.post("/api/v1/answers/post/", {"question": self.phrase.id, "audio_base64": make_wav_b64()}, format="json")
+        self.assertEqual(r.status_code, 201)
+
+    def test_rejects_invalid_base64(self):
+        self.login()
+        self.assertEqual(self.post_answer("not base64!!").status_code, 400)
+
+    def test_rejects_non_wav_payload(self):
+        self.login()
+        self.assertEqual(self.post_answer(base64.b64encode(b"hello world, not audio").decode()).status_code, 400)
+
+    def test_requires_auth(self):
+        self.assertEqual(self.post_answer(make_wav_b64()).status_code, 401)
+
+    @mock.patch("atypical_pronunciation.views.asr.transcribe", return_value="the cat sleep")
+    def test_scoring_response(self, transcribe):
+        self.login()
+        answer_id = self.post_answer(make_wav_b64()).json()["id"]
+        r = self.client.get(f"/api/v1/answers/{answer_id}/")
+        body = r.json()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(body["learner_transcript"], "the cat sleep")
+        self.assertEqual([w["native_word"] for w in body["comparison_results"]], ["the", "cat", "sleeps"])
+        self.assertIn("overall_score", body)
+        transcribe.assert_called_once()
+
+    @mock.patch("atypical_pronunciation.views.asr.transcribe", return_value="whatever")
+    def test_cannot_read_another_users_answer(self, _):
+        self.login()
+        answer_id = self.post_answer(make_wav_b64()).json()["id"]
+        other = APIClient()
+        other.post("/api/v1/login/", {"email": "you@example.com", "password": "correct-horse-2"}, format="json")
+        self.assertEqual(other.get(f"/api/v1/answers/{answer_id}/").status_code, 404)
+        self.assertEqual(other.get("/api/v1/answers/").json()["count"], 0)
+
+
+class ProgressTests(ApiTestCase):
+    def test_update_and_fetch_progress(self):
+        self.login()
+        r = self.client.post("/api/v1/update_progress/", {"phrase_id": self.phrase.id}, format="json")
+        self.assertEqual(r.json()["easy_score"], 1)
+        data = self.client.get("/api/v1/get_progress/").json()
+        self.assertEqual(data["score_easy"], 1)
+        self.assertTrue(data["phrases"][0]["completed"])
+
+    def test_progress_is_per_user(self):
+        self.login()
+        self.client.post("/api/v1/update_progress/", {"phrase_id": self.phrase.id}, format="json")
+        other = APIClient()
+        other.post("/api/v1/login/", {"email": "you@example.com", "password": "correct-horse-2"}, format="json")
+        self.assertEqual(other.get("/api/v1/get_progress/").json()["score_easy"], 0)
+
+    def test_unknown_phrase_is_404(self):
+        self.login()
+        self.assertEqual(self.client.post("/api/v1/update_progress/", {"phrase_id": 9999}, format="json").status_code, 404)
+
+
+class DocsTests(ApiTestCase):
+    def test_openapi_schema_is_served(self):
+        r = self.client.get("/api/schema/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"/api/v1/answers/", r.content)

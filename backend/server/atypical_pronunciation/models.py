@@ -1,9 +1,8 @@
 from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractUser
 from django.db import models
-from django.core.files.base import ContentFile
-import base64
-import io
+from django.db.models import Count, Q
+from django.utils import timezone
 
 
 class UserManager(BaseUserManager):
@@ -87,64 +86,33 @@ class Progress(models.Model):
 
   def update_scores(self):
     """
-    Updates the score for each difficulty level based on completed phrases.
+    Recompute per-difficulty scores from completed phrases with a single query.
     """
-    self.score_easy = 0
-    self.score_medium = 0
-    self.score_hard = 0
-    for phrase in self.completed_phrases.all():
-      if phrase.module.diff == "Easy":
-        self.score_easy += 1 
-      elif phrase.module.diff == "Medium":
-        self.score_medium += 1 
-      elif phrase.module.diff == "Hard":
-        self.score_hard += 1  
-    self.save()
-   
+    counts = self.completed_phrases.aggregate(
+      easy=Count("id", filter=Q(module__diff="Easy")),
+      medium=Count("id", filter=Q(module__diff="Medium")),
+      hard=Count("id", filter=Q(module__diff="Hard")),
+    )
+    self.score_easy = counts["easy"]
+    self.score_medium = counts["medium"]
+    self.score_hard = counts["hard"]
+    self.save(update_fields=["score_easy", "score_medium", "score_hard"])
 
   def __str__(self):
     return f"{self.user.email}'s Progress"
   
 class Answer(models.Model):
   """
-  Represents a user's recorded answer to a pronunciation question.
-  Stores the base64-encoded audio and decoded file.
+  A user's recorded attempt at a phrase. The WAV recording is stored as a file;
+  the serializer decodes the client's base64 payload before saving.
   """
-  question = models.ForeignKey(Phrase, related_name="answers", on_delete=models.CASCADE,)
-  audio_base64 = models.TextField()
+  user = models.ForeignKey(User, related_name="answers", on_delete=models.CASCADE, null=True, blank=True)
+  question = models.ForeignKey(Phrase, related_name="answers", on_delete=models.CASCADE)
   audio = models.FileField(upload_to='decoded/', blank=True, null=True)
+  created_at = models.DateTimeField(default=timezone.now, editable=False)
 
-  def save(self, *args, **kwargs):
-    """
-    Saves the model and triggers audio decoding if necessary.
-    """
-    super().save(*args, **kwargs)  
-    if self.audio_base64 and not self.audio:
-        self.decode_and_save_audio()
+  class Meta:
+    ordering = ["-created_at", "-id"]
 
-  
-  def decode_and_save_audio(self):
-    """
-    Decodes the base64-encoded audio and saves it as a WAV file.
-    """
-    print("DEBUG: decode_and_save_audio called!")
-    if self.audio_base64:
-        try:
-            # Decode the Base64 string
-            wav_data = base64.b64decode(self.audio_base64)
-            
-            # Save the WAV file directly
-            filename = f'answer_{self.id}_audio.wav'
-            self.audio.save(filename, ContentFile(wav_data), save=True)
-            print(f"DEBUG: Audio saved as {filename}")
-        
-        except Exception as e:
-            print(f"ERROR: Failed to decode and save audio - {e}")
-       
-      
   def __str__(self):
-    if hasattr(self, 'question') and self.question:
-        return f"Answer for: {self.question.phrase}"
-    return f"Answer {self.id}"
-  
-
+    return f"Answer for: {self.question.phrase}"
