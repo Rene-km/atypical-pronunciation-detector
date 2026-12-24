@@ -167,3 +167,17 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Recordings arrive as base64 WAV inside a JSON body; cap them.
 MAX_AUDIO_BYTES = int(os.environ.get("MAX_AUDIO_BYTES", 8 * 1024 * 1024))
 DATA_UPLOAD_MAX_MEMORY_SIZE = int(MAX_AUDIO_BYTES * 4 / 3) + 4096
+
+
+# --- Background jobs (Celery) ----------------------------------------------
+# Speech recognition is CPU-heavy, so it runs in separate worker processes
+# instead of inside web requests. Set CELERY_TASK_ALWAYS_EAGER=1 to run tasks
+# inline (no Redis needed) for quick local development and tests.
+
+CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = None  # results live in the database, not the broker
+CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", False)
+CELERY_TASK_ACKS_LATE = True            # re-deliver if a worker dies mid-task
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1   # long tasks: don't hoard messages
+CELERY_TASK_TIME_LIMIT = int(os.environ.get("CELERY_TASK_TIME_LIMIT", "300"))
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True

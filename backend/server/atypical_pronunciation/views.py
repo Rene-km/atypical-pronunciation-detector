@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound
@@ -6,9 +7,9 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import asr, scoring
 from .authentication import issue_token
 from .models import Answer, Phrase, Progress, User
+from .tasks import score_answer
 from .serializers import AnswerSerializer, PhraseSerializer, UserSerializer
 
 
@@ -125,18 +126,27 @@ class PhraseDetail(generics.RetrieveAPIView):
 
 
 class AnswerListCreate(generics.ListCreateAPIView):
-    """List the caller's answers, or submit a new base64 WAV recording."""
+    """List the caller's answers, or submit a base64 WAV recording for scoring.
+
+    Submitting returns ``202 Accepted`` straight away; scoring happens in a
+    background worker. Poll ``GET answers/{id}/`` until ``status`` is ``done``.
+    """
     serializer_class = AnswerSerializer
 
     def get_queryset(self):
         return Answer.objects.filter(user=self.request.user).select_related("question")
 
-    def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        answer = serializer.save(user=request.user)
+        # Enqueue only once the row is committed, or the worker may not find it.
+        transaction.on_commit(lambda: score_answer.delay(answer.id))
+        return Response(serializer.data, status=status.HTTP_202_ACCEPTED)
 
 
 class AnswerDetail(APIView):
-    """Transcribe an answer with Wav2Vec 2.0 and score it against its phrase."""
+    """An answer and, once the worker has finished, its pronunciation score."""
 
     @extend_schema(responses={200: {"type": "object"}})
     def get(self, request, pk):
@@ -145,16 +155,15 @@ class AnswerDetail(APIView):
         if answer is None:
             raise NotFound("Answer not found.")
 
-        details = AnswerSerializer(answer).data
-        if not answer.audio:
-            return Response({"answer_details": details, "error": "No audio available for transcription"})
-
-        learner_transcript = asr.transcribe(answer.audio.path)
-        result = scoring.compare_transcripts(answer.question.phrase, learner_transcript)
-        return Response({
-            "answer_details": details,
-            "learner_transcript": learner_transcript,
-            "comparison_results": result["words"],
-            "extra_words": result["extra_words"],
-            "overall_score": result["overall_score"],
-        })
+        body = {"status": answer.status, "answer_details": AnswerSerializer(answer).data}
+        if answer.status == Answer.Status.DONE:
+            result = answer.result or {}
+            body.update(
+                learner_transcript=answer.learner_transcript,
+                comparison_results=result.get("words", []),
+                extra_words=result.get("extra_words", []),
+                overall_score=result.get("overall_score", 0),
+            )
+        elif answer.status == Answer.Status.FAILED:
+            body["error"] = "Scoring failed. Please try recording again."
+        return Response(body)

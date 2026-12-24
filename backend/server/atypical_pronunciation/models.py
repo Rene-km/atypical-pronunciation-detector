@@ -111,6 +111,19 @@ class Answer(models.Model):
   audio = models.FileField(upload_to='decoded/', blank=True, null=True)
   created_at = models.DateTimeField(default=timezone.now, editable=False)
 
+  class Status(models.TextChoices):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    DONE = "done"
+    FAILED = "failed"
+
+  # Filled in asynchronously by the Celery worker (see tasks.score_answer).
+  status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING, db_index=True)
+  learner_transcript = models.TextField(blank=True)
+  result = models.JSONField(null=True, blank=True)
+  error = models.TextField(blank=True)
+  processed_at = models.DateTimeField(null=True, blank=True)
+
   class Meta:
     ordering = ["-created_at", "-id"]
 

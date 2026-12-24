@@ -12,6 +12,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from . import scoring
+from .tasks import score_answer
 from .models import Answer, Module, Phrase, Progress, User
 
 
@@ -74,6 +75,10 @@ class ApiTestCase(TestCase):
         self.other = User.objects.create_user(email="you@example.com", password="correct-horse-2", name="You")
         self.module = Module.objects.create(diff="Easy")
         self.phrase = Phrase.objects.create(phrase="the cat sleeps", module=self.module)
+        # Never load the real model in tests.
+        patcher = mock.patch("atypical_pronunciation.tasks.asr.transcribe", return_value="the cat sleep")
+        self.transcribe = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def login(self, email="me@example.com", password="correct-horse-1"):
         return self.client.post("/api/v1/login/", {"email": email, "password": password}, format="json")
@@ -129,22 +134,39 @@ class AuthTests(ApiTestCase):
 
 
 class AnswerTests(ApiTestCase):
-    def post_answer(self, audio_b64):
-        return self.client.post("/api/v1/answers/", {"question": self.phrase.id, "audio_base64": audio_b64}, format="json")
+    def post_answer(self, audio_b64, run_worker=True):
+        """Submit an answer; with run_worker, the on-commit task runs eagerly."""
+        with self.captureOnCommitCallbacks(execute=run_worker):
+            return self.client.post("/api/v1/answers/", {"question": self.phrase.id, "audio_base64": audio_b64}, format="json")
 
-    def test_create_answer_stores_wav_for_current_user(self):
+    def test_create_answer_is_accepted_and_owned_by_caller(self):
         self.login()
-        r = self.post_answer(make_wav_b64())
-        self.assertEqual(r.status_code, 201)
+        r = self.post_answer(make_wav_b64(), run_worker=False)
+        self.assertEqual(r.status_code, 202)
+        self.assertEqual(r.json()["status"], "pending")
         self.assertNotIn("audio_base64", r.json())
         answer = Answer.objects.get(pk=r.json()["id"])
         self.assertEqual(answer.user, self.user)
         self.assertTrue(answer.audio.name.endswith(".wav"))
 
+    def test_post_enqueues_exactly_one_scoring_job_after_commit(self):
+        self.login()
+        with mock.patch("atypical_pronunciation.views.score_answer.delay") as delay:
+            r = self.post_answer(make_wav_b64())
+        delay.assert_called_once_with(r.json()["id"])
+
+    def test_get_while_pending_has_no_score_and_does_not_run_the_model(self):
+        self.login()
+        answer_id = self.post_answer(make_wav_b64(), run_worker=False).json()["id"]
+        body = self.client.get(f"/api/v1/answers/{answer_id}/").json()
+        self.assertEqual(body["status"], "pending")
+        self.assertNotIn("comparison_results", body)
+        self.transcribe.assert_not_called()
+
     def test_legacy_post_path_still_works(self):
         self.login()
         r = self.client.post("/api/v1/answers/post/", {"question": self.phrase.id, "audio_base64": make_wav_b64()}, format="json")
-        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.status_code, 202)
 
     def test_rejects_invalid_base64(self):
         self.login()
@@ -157,20 +179,38 @@ class AnswerTests(ApiTestCase):
     def test_requires_auth(self):
         self.assertEqual(self.post_answer(make_wav_b64()).status_code, 401)
 
-    @mock.patch("atypical_pronunciation.views.asr.transcribe", return_value="the cat sleep")
-    def test_scoring_response(self, transcribe):
+    def test_worker_scores_answer(self):
         self.login()
         answer_id = self.post_answer(make_wav_b64()).json()["id"]
         r = self.client.get(f"/api/v1/answers/{answer_id}/")
         body = r.json()
         self.assertEqual(r.status_code, 200)
+        self.assertEqual(body["status"], "done")
         self.assertEqual(body["learner_transcript"], "the cat sleep")
         self.assertEqual([w["native_word"] for w in body["comparison_results"]], ["the", "cat", "sleeps"])
         self.assertIn("overall_score", body)
-        transcribe.assert_called_once()
+        self.transcribe.assert_called_once()
 
-    @mock.patch("atypical_pronunciation.views.asr.transcribe", return_value="whatever")
-    def test_cannot_read_another_users_answer(self, _):
+    def test_scoring_is_idempotent_for_redelivered_messages(self):
+        self.login()
+        answer_id = self.post_answer(make_wav_b64()).json()["id"]
+        score_answer(answer_id)  # same message delivered again
+        self.transcribe.assert_called_once()
+
+    def test_model_error_marks_answer_failed(self):
+        self.transcribe.side_effect = RuntimeError("boom")
+        self.login()
+        answer_id = self.post_answer(make_wav_b64()).json()["id"]
+        body = self.client.get(f"/api/v1/answers/{answer_id}/").json()
+        self.assertEqual(body["status"], "failed")
+        self.assertIn("error", body)
+        self.assertNotIn("boom", body["error"])  # internals aren't leaked
+        self.assertIn("RuntimeError", Answer.objects.get(pk=answer_id).error)
+
+    def test_missing_answer_task_is_a_noop(self):
+        score_answer(999999)
+
+    def test_cannot_read_another_users_answer(self):
         self.login()
         answer_id = self.post_answer(make_wav_b64()).json()["id"]
         other = APIClient()

@@ -46,8 +46,8 @@ class AnswerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Answer
-        fields = ["id", "question", "audio_base64", "audio", "created_at"]
-        read_only_fields = ["id", "audio", "created_at"]
+        fields = ["id", "question", "audio_base64", "audio", "status", "created_at"]
+        read_only_fields = ["id", "audio", "status", "created_at"]
 
     def validate_audio_base64(self, value):
         try:
