@@ -376,3 +376,14 @@ class SqsBrokerSettingsTests(TestCase):
         self.assertEqual(opts["region"], "eu-west-1")
         self.assertGreater(opts["visibility_timeout"], timeout)
         self.assertEqual(opts["predefined_queues"]["apd-scoring"]["url"], env["SQS_QUEUE_URL"])
+
+
+class HealthCheckTests(TestCase):
+    def test_healthz_ignores_allowed_hosts(self):
+        r = self.client.get("/healthz", HTTP_HOST="10.0.3.77:8000")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.content, b"ok")
+
+    def test_other_paths_still_validate_host(self):
+        r = self.client.get("/api/v1/user/", HTTP_HOST="evil.example.com")
+        self.assertEqual(r.status_code, 400)

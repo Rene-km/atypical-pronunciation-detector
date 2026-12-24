@@ -71,6 +71,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "atypical_pronunciation.middleware.HealthCheckMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -211,6 +212,9 @@ if CELERY_BROKER_URL.startswith("sqs"):
         "visibility_timeout": CELERY_TASK_TIME_LIMIT + 60,
         "wait_time_seconds": 20,   # long polling: fewer empty receives, lower cost
     }
+    # SQS has no fan-out channel for Celery's remote-control/event features.
+    CELERY_WORKER_ENABLE_REMOTE_CONTROL = False
+    CELERY_WORKER_SEND_TASK_EVENTS = False
     if os.environ.get("SQS_QUEUE_URL"):  # queue is created by Terraform, not by Celery
         CELERY_BROKER_TRANSPORT_OPTIONS["predefined_queues"] = {
             CELERY_TASK_DEFAULT_QUEUE: {"url": os.environ["SQS_QUEUE_URL"]}
