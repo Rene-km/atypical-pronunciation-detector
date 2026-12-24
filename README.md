@@ -67,6 +67,11 @@ poll ─────────────────────────
                                             comparison_results, overall_score }
 ```
 
+With `AWS_STORAGE_BUCKET_NAME` set, the browser uploads recordings straight to a
+private S3 bucket using a short-lived presigned POST (`POST answers/upload-url/`)
+and submits only the object key, so audio never passes through the API. The API
+re-checks the object's owner, size and WAV header before trusting it.
+
 Inference is CPU-bound and takes seconds, so it runs in separate worker
 processes rather than inside web requests: the API stays responsive under load
 and workers scale independently (`docker compose up --scale worker=3`). Tasks are
@@ -151,6 +156,9 @@ npm run dev                 # http://localhost:3000
 | `CORS_ALLOWED_ORIGINS` | Frontend origins allowed to call the API | `http://localhost:3000` |
 | `AUTH_COOKIE_SECURE` | `Secure` flag on the auth cookie | on unless `DJANGO_DEBUG` |
 | `CELERY_BROKER_URL` | Redis URL for the job queue | `redis://localhost:6379/0` |
+| `AWS_STORAGE_BUCKET_NAME` | Store audio in this private S3 bucket (otherwise local disk) | — |
+| `AWS_REGION` | Region for S3/SQS | `eu-west-1` |
+| `SQS_QUEUE_URL` | Use SQS as the job queue (`CELERY_BROKER_URL=sqs://`) instead of Redis | — |
 | `CELERY_TASK_ALWAYS_EAGER` | Run tasks inline (dev/tests, no broker) | `0` |
 | `NEXT_PUBLIC_API_URL` | API origin used by the frontend (build time) | `http://localhost:8000` |
 
@@ -179,7 +187,8 @@ progress.
 
 This is an academic project, not a production system:
 
-- The API and workers share a media volume; audio will move to object storage.
+- Locally, the API and workers share a media volume; in AWS, audio lives in S3
+  and jobs flow through SQS (see the configuration table).
 - Audio and phrase media are stored on the local filesystem.
 - The model is trained on typical read English speech, and scoring is a
   string-similarity heuristic over its transcript, not a phoneme-level
