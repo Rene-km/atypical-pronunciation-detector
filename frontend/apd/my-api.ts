@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api'
+import { API_URL, apiFetch } from '@/lib/api'
 
 export type PhraseResponse = {
   phrases: {
@@ -18,6 +18,43 @@ export const answerPost = (id: number, audio: string) =>
     method: 'POST',
     body: JSON.stringify({ question: id, audio_base64: audio }),
   })
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = reject
+    reader.onload = () => resolve(String(reader.result).split(',')[1].replace(/\s+/g, ''))
+    reader.readAsDataURL(blob)
+  })
+}
+
+type PresignedUpload = { url: string; fields: Record<string, string>; key: string }
+
+/**
+ * Submit a recorded WAV. When the API is backed by S3 the audio goes straight
+ * to the bucket with a presigned POST (it never passes through the API);
+ * otherwise (local development) it is sent as base64 in the JSON body.
+ */
+export async function submitRecording(phraseId: number, wav: Blob): Promise<{ id: number }> {
+  const presign = await fetch(`${API_URL}/answers/upload-url/`, { method: 'POST', credentials: 'include' })
+  if (presign.status === 501) {
+    return answerPost(phraseId, await blobToBase64(wav))
+  }
+  if (!presign.ok) throw new Error(`Could not start upload (${presign.status})`)
+
+  const { url, fields, key } = (await presign.json()) as PresignedUpload
+  const form = new FormData()
+  Object.entries(fields).forEach(([name, value]) => form.append(name, value))
+  form.append('file', wav) // S3 requires the file to be the last field
+
+  const upload = await fetch(url, { method: 'POST', body: form })
+  if (!upload.ok) throw new Error(`Upload failed (${upload.status})`)
+
+  return apiFetch<{ id: number }>('/answers/', {
+    method: 'POST',
+    body: JSON.stringify({ question: phraseId, audio_key: key }),
+  })
+}
 
 export type AnswerResult = {
   status: 'pending' | 'processing' | 'done' | 'failed'

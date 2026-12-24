@@ -4,7 +4,7 @@ import { Mic, Square, Volume2 } from 'lucide-react';
 import { Button } from "@/components/ui/button"
 import { useEffect, useState, useRef } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { getPhrase, answerPost, getAnswer, updateProgress } from '@/my-api';
+import { getPhrase, submitRecording, getAnswer, updateProgress } from '@/my-api';
 import { mediaUrl } from '@/lib/api';
 import { useParams } from 'next/navigation'
 
@@ -28,28 +28,6 @@ function getFeedbackColor(similarity: number): string {
   if (similarity >= 60) return "#FFC107"; // Yellow
   if (similarity >= 40) return "#FF9800"; // Orange
   return "#F44336"; // Red
-}
-function cleanBase64String(base64String: string) {
-  // Remove any whitespace or line breaks
-  return base64String.replace(/\s+/g, '');
-}
-
-
-
-async function audioToBase64(audioFile: Blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = (e) => {
-      const result = e.target?.result;
-      if (typeof result === 'string') {
-        resolve(result.split(',')[1]);
-      } else {
-        reject(new Error('Expected string result from FileReader'));
-      }
-    };
-    reader.readAsDataURL(audioFile);
-  });
 }
 
 const Page = () => {
@@ -101,10 +79,7 @@ useEffect(() => {
 
 // Add mutation for answerPost
 const answerMutation = useMutation({
-  mutationFn: async ({ id, audio }: { id: number, audio: string }) => {
-    console.log('Sending request to answerPost with id:', id, 'and audio length:', audio.length);
-    return answerPost(id, audio);
-  },
+  mutationFn: ({ id, wav }: { id: number, wav: Blob }) => submitRecording(id, wav),
   onSuccess: (data) => {
    
     // Safely set the ID from the mutation result
@@ -145,11 +120,7 @@ const setupStream = function(stream: MediaStream) {
     const wavBlob = new Blob([wavBuffer], { type: 'audio/wav' });
     
     if (wavBlob.size > 0) {
-      const response = await audioToBase64(wavBlob) as string;
-      const base64Audio = cleanBase64String(response);
-      console.log('WAV size:', wavBlob.size);
-      // Submit the audio using mutation
-      answerMutation.mutate({id: Number(slug), audio: base64Audio});
+      answerMutation.mutate({ id: Number(slug), wav: wavBlob });
     } else {
       console.error('Created WAV blob is empty!');
     }
