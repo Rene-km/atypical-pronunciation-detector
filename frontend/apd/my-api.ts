@@ -20,6 +20,7 @@ export const answerPost = (id: number, audio: string) =>
   })
 
 export type AnswerResult = {
+  status: 'pending' | 'processing' | 'done' | 'failed'
   learner_transcript?: string
   overall_score?: number
   extra_words?: string[]

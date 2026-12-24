@@ -74,24 +74,16 @@ const { data } = useQuery({
 
 const getAnswerQuery = useQuery({
   queryKey: ['answer', id],
-  queryFn: async () => {
-    if (id === undefined) {
-      throw new Error('ID is undefined');
-    }
-    try {
-      const answer = await getAnswer(Number(id));
-      console.log('Fetched answer:', answer); // Debugging log
-      if (!answer) {
-        throw new Error('Fetched answer is undefined');
-      }
-      return answer;
-    } catch (error) {
-      console.error('Error fetching answer:', error);
-      throw error;
-    }
+  queryFn: () => getAnswer(Number(id)),
+  enabled: id !== undefined, // Only run the query once an answer has been submitted
+  // Scoring happens in a background worker: poll until it finishes.
+  refetchInterval: (query) => {
+    const status = query.state.data?.status
+    return status === 'done' || status === 'failed' ? false : 1000
   },
-  enabled: id !== undefined, // Only run the query if id is defined
 });
+
+const isScoring = id !== undefined && getAnswerQuery.data?.status !== 'done' && getAnswerQuery.data?.status !== 'failed' && !getAnswerQuery.isError
 
 const progressMutation = useMutation({
   mutationFn: ({slug}: {slug: number}) => {
@@ -101,11 +93,11 @@ const progressMutation = useMutation({
 
 // Record progress once, when the scored answer has come back
 useEffect(() => {
-  if (getAnswerQuery.isSuccess) {
+  if (getAnswerQuery.data?.status === 'done') {
     progressMutation.mutate({ slug: Number(slug) })
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [getAnswerQuery.isSuccess, id])
+}, [getAnswerQuery.data?.status, id])
 
 // Add mutation for answerPost
 const answerMutation = useMutation({
@@ -307,6 +299,13 @@ function playAudio() {
       </Button>
       <h1 className="pt-5 scroll-m-20 text-2xl font-semibold tracking-tight">{data ? data.phrase : 'Loading...'}</h1>
       </div>
+
+      {isScoring && (
+        <p className="mb-6 text-sm text-muted-foreground" role="status">Scoring your pronunciation…</p>
+      )}
+      {(getAnswerQuery.data?.status === 'failed' || getAnswerQuery.isError) && (
+        <p className="mb-6 text-sm text-red-600" role="alert">Sorry, we couldn&apos;t score that recording. Please try again.</p>
+      )}
 
       {getAnswerQuery.data?.comparison_results && (
               <div className="w-full mb-10">
