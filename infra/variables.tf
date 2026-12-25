@@ -19,10 +19,14 @@ variable "monthly_budget_usd" {
   description = "Alert when spend (before credits) is forecast to pass this."
 }
 
-variable "github_repo" {
+variable "github_oidc_subject" {
   type        = string
-  default     = "Rene-km/atypical-pronunciation-detector"
-  description = "owner/name allowed to deploy via GitHub Actions OIDC."
+  default     = "repo:Rene-km@40399945/atypical-pronunciation-detector@1354633710"
+  description = <<-EOT
+    Subject prefix of the repo allowed to deploy via GitHub Actions OIDC. Newer
+    repos include immutable owner and repo IDs. Find it with:
+    gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+  EOT
 }
 
 variable "image_tag" {
