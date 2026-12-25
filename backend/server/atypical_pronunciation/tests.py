@@ -387,3 +387,16 @@ class HealthCheckTests(TestCase):
     def test_other_paths_still_validate_host(self):
         r = self.client.get("/api/v1/user/", HTTP_HOST="evil.example.com")
         self.assertEqual(r.status_code, 400)
+
+
+class SqsDependencyTests(TestCase):
+    def test_worker_can_build_the_http_client_sqs_needs(self):
+        """Without pycurl the worker crashes on start with an SQS broker."""
+        from kombu.asynchronous import Hub
+        from kombu.asynchronous.http import get_client
+
+        hub = Hub()
+        try:
+            self.assertIsNotNone(get_client(hub))
+        finally:
+            hub.close()

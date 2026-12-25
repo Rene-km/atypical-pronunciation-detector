@@ -9,8 +9,9 @@ psycopg[binary]>=3.2,<4
 gunicorn>=23,<24
 celery>=5.4,<6
 redis>=5,<7            # broker for local/Compose
-# SQS broker transport (kombu's [sqs] extra also pulls in pycurl, which isn't
-# used by the SQS transport and needs a C toolchain, so list its real deps).
+# SQS broker transport: these are what kombu's [sqs] extra installs. pycurl is
+# required by the worker's async event loop (the Dockerfile compiles it).
+pycurl>=7.45.4
 boto3>=1.35,<2
 urllib3>=2,<3
 django-storages[s3]>=1.14,<2
