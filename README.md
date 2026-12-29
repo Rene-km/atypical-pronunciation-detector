@@ -172,6 +172,27 @@ locust -f loadtest/locustfile.py --host http://localhost:8000 --headless -u 20 -
 Reports time-to-accept, per-poll latency and end-to-end time until a score is
 available. Try `--scale worker=N` to see throughput scale with workers.
 
+#### Results on AWS
+
+Measured against the deployed stack (CloudFront, one API task, SQS, Fargate
+workers), with the worker count fixed at 1 and then 3. Each run used 20 simulated
+users for 5 minutes, generated from a laptop.
+
+| | 1 worker | 3 workers |
+|---|---|---|
+| Recordings scored | 245 | 724 |
+| Recordings scored per minute | 49 | 145 |
+| Median time to score | 16 s | 3.9 s |
+| 95th percentile time to score | 39 s | 12 s |
+| Median time to accept an upload | 91 ms | 85 ms |
+| Failed requests | 0 | 0 |
+
+Limits: this is one run per setup using 2 s of silent audio, so it shows how the
+pipeline scales rather than serving as a benchmark. It does not measure how
+quickly autoscaling reacts. Registration and login took 15-25 s (median) when all
+users arrived at once; the likely cause is password hashing on a single small API
+task. Raw Locust statistics are in [`loadtest/aws-run/`](loadtest/aws-run/).
+
 ### Tests
 
 ```bash
